@@ -8,8 +8,11 @@ import okhttp3.WebSocketListener
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
+import kotlin.math.exp
+import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.tanh
 
 /**
  * Whale Monitor'un cekirdegi - whale_monitor.py'nin Kotlin karsiligi.
@@ -37,6 +40,8 @@ class BinanceMonitor(private val onEvent: (String) -> Unit, private val onAlert:
     private val wLiq = 0.40
     private val wCrowd = 0.35
     private val wFunding = 0.25
+    // yeni likidasyonlar eskiyene gore daha agir basar (90sn'de agirlik yariya iner)
+    private val liqHalfLifeMs = 90_000.0
 
     @Volatile var symbolUniverse: List<String> = listOf("BTCUSDT")
         private set
@@ -214,22 +219,39 @@ class BinanceMonitor(private val onEvent: (String) -> Unit, private val onAlert:
             .sortedByDescending { Math.abs(it.second) }
     }
 
+    /** Grafik icin: bir coinin son windowMs'deki ham likidasyon olaylari (zaman + yon + tutar). */
+    fun liqHistory(symbol: String): List<LiqEvent> {
+        val dq = liqEvents[symbol] ?: return emptyList()
+        return synchronized(dq) { dq.toList() }
+    }
+
     // ---- 3) olasiliksal skor: skor>0 OLASI AL, skor<0 OLASI SAT, |skor|=guven ----
+    // Balina (likidasyon) verisi zamana gore agirlikli: 90sn'den eski bir likidasyon
+    // yarim agirlikta sayilir, boylece anlik/yeni balina hareketi skoru daha guclu belirler.
     fun computeScore(symbol: String): Pair<Double, Map<String, Double?>> {
         val dq = liqEvents[symbol]
         var shortLiq = 0.0
         var longLiq = 0.0
+        var shortLiqW = 0.0
+        var longLiqW = 0.0
+        val now = System.currentTimeMillis()
         if (dq != null) synchronized(dq) {
-            for (e in dq) if (e.side == "SHORT_LIQ") shortLiq += e.valueUsd else longLiq += e.valueUsd
+            for (e in dq) {
+                val decay = exp(-ln(2.0) * (now - e.ts) / liqHalfLifeMs)
+                if (e.side == "SHORT_LIQ") { shortLiq += e.valueUsd; shortLiqW += e.valueUsd * decay }
+                else { longLiq += e.valueUsd; longLiqW += e.valueUsd * decay }
+            }
         }
-        val liqTotal = shortLiq + longLiq
-        val liqComponent = if (liqTotal == 0.0) 0.0 else (shortLiq - longLiq) / liqTotal
+        val liqTotalW = shortLiqW + longLiqW
+        val liqComponent = if (liqTotalW == 0.0) 0.0 else (shortLiqW - longLiqW) / liqTotalW
 
         val rd = ratioData[symbol]
         val crowdComponent = rd?.topShortPct?.let { (it - 50.0) / 50.0 } ?: 0.0
         val fundingComponent = rd?.fundingPct?.let { max(-1.0, min(1.0, -it / extremeFundingPct)) } ?: 0.0
 
-        val score = max(-1.0, min(1.0, wLiq * liqComponent + wCrowd * crowdComponent + wFunding * fundingComponent))
+        val raw = wLiq * liqComponent + wCrowd * crowdComponent + wFunding * fundingComponent
+        // tanh: guclu/net sinyallerde yumusakca 1'e doygunlasir, zayif sinyallerde ham deger gibi davranir
+        val score = tanh(raw * 1.8)
         return score to mapOf(
             "short_liq" to shortLiq, "long_liq" to longLiq,
             "top_short_pct" to rd?.topShortPct, "funding_pct" to rd?.fundingPct,
