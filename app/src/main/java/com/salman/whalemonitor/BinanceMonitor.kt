@@ -23,6 +23,7 @@ import kotlin.math.tanh
  */
 data class LiqEvent(val ts: Long, val side: String, val price: Double, val valueUsd: Double)
 data class Kline(val openTime: Long, val open: Double, val high: Double, val low: Double, val close: Double)
+data class Trade(val ts: Long, val price: Double, val qty: Double, val isBuyerMaker: Boolean)
 data class RatioData(var topShortPct: Double? = null, var topLongPct: Double? = null,
                       var fundingPct: Double? = null, var markPrice: Double? = null)
 
@@ -43,6 +44,14 @@ class BinanceMonitor(private val onEvent: (String) -> Unit, private val onAlert:
     private val wFunding = 0.25
     // yeni likidasyonlar eskiyene gore daha agir basar (90sn'de agirlik yariya iner)
     private val liqHalfLifeMs = 90_000.0
+    // ani yukselis/dusus dedektoru: son 60sn'de +-%1.5 fiyat hareketi = ani hareket
+    private val moveWindowMs = 60_000L
+    private val moveThresholdPct = 1.5
+    private val moveCheckMs = 10_000L
+    private val maxMoveAlertsPerCycle = 3
+    private val priceHistoryWindowMs = 20 * 60 * 1000L
+    private val rsiSampleIntervalMs = 60_000L
+    private val rsiMaxSamples = 15
 
     @Volatile var symbolUniverse: List<String> = listOf("BTCUSDT")
         private set
@@ -52,6 +61,9 @@ class BinanceMonitor(private val onEvent: (String) -> Unit, private val onAlert:
     private val liqEvents = java.util.concurrent.ConcurrentHashMap<String, ArrayDeque<LiqEvent>>()
     private val ratioData = java.util.concurrent.ConcurrentHashMap<String, RatioData>()
     private val lastAlertTime = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    // ani hareket + RSI icin: miniTicker websocket'inden gelen anlik fiyat gecmisi
+    private val priceHistory = java.util.concurrent.ConcurrentHashMap<String, ArrayDeque<Pair<Long, Double>>>()
+    private val rsiSamples = java.util.concurrent.ConcurrentHashMap<String, ArrayDeque<Double>>()
 
     private val http = OkHttpClient.Builder()
         .readTimeout(0, TimeUnit.MILLISECONDS)
@@ -59,6 +71,7 @@ class BinanceMonitor(private val onEvent: (String) -> Unit, private val onAlert:
         .build()
 
     private var ws: WebSocket? = null
+    private var tickerWs: WebSocket? = null
     @Volatile var running = false
         private set
 
@@ -68,14 +81,18 @@ class BinanceMonitor(private val onEvent: (String) -> Unit, private val onAlert:
             refreshUniverse()
             connectWebSocket()
         }.start()
+        Thread { connectMiniTickerWebSocket() }.start()
         Thread { restPollerLoop() }.start()
         Thread { signalLoop() }.start()
+        Thread { moveLoop() }.start()
+        Thread { rsiSamplerLoop() }.start()
         Thread { universeRefresherLoop() }.start()
     }
 
     fun stop() {
         running = false
         ws?.close(1000, "stopping")
+        tickerWs?.close(1000, "stopping")
     }
 
     // ---- 0) coin evreni: borsadaki TUM USDT-M perpetual coinler ----
@@ -159,6 +176,145 @@ class BinanceMonitor(private val onEvent: (String) -> Unit, private val onAlert:
                 }
             }
         })
+    }
+
+    // ---- 1b) websocket: tum piyasanin anlik fiyat akisi (ani hareket + RSI icin) ----
+    private fun connectMiniTickerWebSocket() {
+        if (!running) return
+        val request = Request.Builder().url("wss://fstream.binance.com/ws/!miniTicker@arr").build()
+        tickerWs = http.newWebSocket(request, object : WebSocketListener() {
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                try {
+                    val now = System.currentTimeMillis()
+                    val arr = JSONArray(text)
+                    for (i in 0 until arr.length()) {
+                        val t = arr.getJSONObject(i)
+                        val symbol = t.getString("s")
+                        if (symbol !in symbolUniverse) continue
+                        val price = t.getString("c").toDoubleOrNull() ?: continue
+                        val dq = priceHistory.getOrPut(symbol) { ArrayDeque() }
+                        synchronized(dq) {
+                            dq.addLast(now to price)
+                            val cutoff = now - priceHistoryWindowMs
+                            while (dq.isNotEmpty() && dq.first().first < cutoff) dq.removeFirst()
+                        }
+                    }
+                } catch (_: Exception) {
+                    // bozuk mesaj, yok say
+                }
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (running) {
+                    Thread.sleep(5000)
+                    connectMiniTickerWebSocket()
+                }
+            }
+        })
+    }
+
+    /** Son overMs icinde fiyat yuzde kac degisti (ani yukselis/dusus dedektoru icin). */
+    private fun priceChangePct(symbol: String, overMs: Long): Double? {
+        val dq = priceHistory[symbol] ?: return null
+        return synchronized(dq) {
+            if (dq.size < 2) return@synchronized null
+            val now = dq.last().first
+            val cutoff = now - overMs
+            val oldest = dq.firstOrNull { it.first >= cutoff } ?: dq.first()
+            val latest = dq.last().second
+            if (oldest.second == 0.0) null else (latest - oldest.second) / oldest.second * 100.0
+        }
+    }
+
+    private fun rsiSamplerLoop() {
+        while (running) {
+            Thread.sleep(rsiSampleIntervalMs)
+            for (sym in symbolUniverse) {
+                val latest = priceHistory[sym]?.let { dq -> synchronized(dq) { dq.lastOrNull()?.second } } ?: continue
+                val dq = rsiSamples.getOrPut(sym) { ArrayDeque() }
+                synchronized(dq) {
+                    dq.addLast(latest)
+                    while (dq.size > rsiMaxSamples) dq.removeFirst()
+                }
+            }
+        }
+    }
+
+    /** Basit RSI(14) yaklasimi: dakikada bir alinan fiyat orneklerinden hesaplanir.
+     * >=70 asiri alim (olasi duzeltme), <=30 asiri satim (olasi tepki yukselisi). */
+    fun computeRsi(symbol: String): Double? {
+        val dq = rsiSamples[symbol] ?: return null
+        val samples = synchronized(dq) { dq.toList() }
+        if (samples.size < 2) return null
+        var gain = 0.0
+        var loss = 0.0
+        for (i in 1 until samples.size) {
+            val diff = samples[i] - samples[i - 1]
+            if (diff > 0) gain += diff else loss += -diff
+        }
+        val periods = samples.size - 1
+        val avgGain = gain / periods
+        val avgLoss = loss / periods
+        if (avgLoss == 0.0) return 100.0
+        val rs = avgGain / avgLoss
+        return 100.0 - 100.0 / (1.0 + rs)
+    }
+
+    private fun rsiYorum(rsi: Double): String = when {
+        rsi >= 70 -> "RSI ${"%.0f".format(rsi)}, asiri alim - olasi duzeltme"
+        rsi <= 30 -> "RSI ${"%.0f".format(rsi)}, asiri satim - olasi tepki yukselisi"
+        else -> "RSI ${"%.0f".format(rsi)}, notr"
+    }
+
+    private fun buildMoveAlertText(symbol: String, pct: Double, rsi: Double?): String {
+        val yon = if (pct > 0) "ANI YUKSELIS" else "ANI DUSUS"
+        val sb = StringBuilder("$symbol: $yon %${"%.1f".format(Math.abs(pct))} (60 saniyede).")
+        rsi?.let { sb.append(" ${rsiYorum(it)}.") }
+        return sb.toString()
+    }
+
+    /** Ani fiyat hareketi dedektoru: son 60sn'de esik uzeri hareket eden coinleri
+     * RSI yorumuyla birlikte uyari olarak gonderir (sesli + bildirim + ekran popup). */
+    private fun moveLoop() {
+        while (running) {
+            val candidates = symbolUniverse.mapNotNull { sym ->
+                val pct = priceChangePct(sym, moveWindowMs) ?: return@mapNotNull null
+                if (Math.abs(pct) < moveThresholdPct) null else Triple(sym, pct, computeRsi(sym))
+            }.sortedByDescending { Math.abs(it.second) }
+
+            var sent = 0
+            for ((sym, pct, rsi) in candidates) {
+                if (sent >= maxMoveAlertsPerCycle) break
+                val key = sym + "_MOVE"
+                if (canAlert(key)) {
+                    onAlert(buildMoveAlertText(sym, pct, rsi))
+                    lastAlertTime[key] = System.currentTimeMillis()
+                    sent++
+                }
+            }
+            Thread.sleep(moveCheckMs)
+        }
+    }
+
+    /** Binance'in kendi anlik alim/satim islemleri (trade tape) - detay ekraninda gosterilir. */
+    fun fetchRecentTrades(symbol: String, limit: Int = 30): List<Trade> {
+        return try {
+            val body = http.newCall(
+                Request.Builder().url("https://fapi.binance.com/fapi/v1/trades?symbol=$symbol&limit=$limit").build()
+            ).execute().use { it.body?.string() } ?: return emptyList()
+            val arr = JSONArray(body)
+            (0 until arr.length()).map { i ->
+                val t = arr.getJSONObject(i)
+                Trade(
+                    ts = t.getLong("time"),
+                    price = t.getString("price").toDouble(),
+                    qty = t.getString("qty").toDouble(),
+                    isBuyerMaker = t.getBoolean("isBuyerMaker")
+                )
+            }.reversed()
+        } catch (e: Exception) {
+            emptyList()
+        }
     }
 
     private fun pruneOldEvents() {
@@ -281,7 +437,7 @@ class BinanceMonitor(private val onEvent: (String) -> Unit, private val onAlert:
         return score to mapOf(
             "short_liq" to shortLiq, "long_liq" to longLiq,
             "top_short_pct" to rd?.topShortPct, "funding_pct" to rd?.fundingPct,
-            "mark_price" to rd?.markPrice
+            "mark_price" to rd?.markPrice, "rsi" to computeRsi(symbol)
         )
     }
 
@@ -298,6 +454,7 @@ class BinanceMonitor(private val onEvent: (String) -> Unit, private val onAlert:
         }
         detail["top_short_pct"]?.let { sb.append(" Buyuk hesaplarin %${"%.0f".format(it)}'i short.") }
         detail["funding_pct"]?.let { sb.append(" Funding %${"%.3f".format(it)}.") }
+        detail["rsi"]?.let { sb.append(" ${rsiYorum(it)}.") }
         return sb.toString()
     }
 

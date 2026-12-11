@@ -1,8 +1,14 @@
 package com.salman.whalemonitor
 
+import android.content.Context
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.widget.ArrayAdapter
+import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.github.mikephil.charting.components.LimitLine
@@ -15,14 +21,18 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Locale
 
-/** Binance'daki coin ekrani gibi: Binance'in kendi mum (candlestick) verisiyle
- * gercek fiyat grafigi, uzerinde balina likidasyon seviyeleri (yesil=short, kirmizi=long),
- * altinda olasi al/sat sinyali - her 2 saniyede guncellenir, dialog degil canli ekran. */
+/** Binance'daki coin ekrani gibi: Binance'in kendi mum (candlestick) verisiyle gercek fiyat
+ * grafigi, grafik ustunde zaman dilimi + olasi al/sat etiketi, altinda balina/likidasyon
+ * detaylari, RSI yorumu ve anlik alim-satim (trade tape) listesi - hepsi canli guncellenir. */
 class CoinDetailActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityCoinDetailBinding
     private lateinit var symbol: String
+    private lateinit var tradeAdapter: TradeRowAdapter
+    private val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -31,13 +41,14 @@ class CoinDetailActivity : AppCompatActivity() {
 
         symbol = intent.getStringExtra("symbol") ?: run { finish(); return }
         binding.txtSymbol.text = symbol
+        binding.txtChartTimeframe.text = "1 dakikalik mumlar (son 100 dk)"
 
-        binding.chart.description.isEnabled = false
-        binding.chart.legend.isEnabled = false
-        binding.chart.axisRight.isEnabled = false
-        binding.chart.xAxis.setDrawLabels(false)
+        setupChartStyle()
 
-        // hizli dongu: yon/guven/likidasyon metni (sadece bellek ici hesap, ag yok)
+        tradeAdapter = TradeRowAdapter(this, mutableListOf())
+        binding.lvTrades.adapter = tradeAdapter
+
+        // hizli dongu: yon/guven/likidasyon/RSI metni (bellek ici hesap, ag yok)
         lifecycleScope.launch {
             while (isActive) {
                 refreshInfo()
@@ -45,13 +56,33 @@ class CoinDetailActivity : AppCompatActivity() {
             }
         }
 
-        // yavas dongu: Binance'in kendi mum verisini ceker (ag cagrisi)
+        // orta hizli dongu: Binance'in kendi mum verisini ceker (ag cagrisi)
         lifecycleScope.launch {
             while (isActive) {
                 refreshCandles()
                 delay(5000)
             }
         }
+
+        // anlik alim-satim akisi
+        lifecycleScope.launch {
+            while (isActive) {
+                refreshTrades()
+                delay(3000)
+            }
+        }
+    }
+
+    private fun setupChartStyle() {
+        binding.chart.description.isEnabled = false
+        binding.chart.legend.isEnabled = false
+        binding.chart.setBackgroundColor(Color.TRANSPARENT)
+        binding.chart.axisRight.isEnabled = false
+        binding.chart.xAxis.setDrawLabels(false)
+        binding.chart.xAxis.setDrawGridLines(false)
+        binding.chart.axisLeft.textColor = Color.parseColor("#848E9C")
+        binding.chart.axisLeft.gridColor = Color.parseColor("#262B33")
+        binding.chart.axisLeft.setDrawLimitLinesBehindData(true)
     }
 
     private fun refreshInfo() {
@@ -60,6 +91,7 @@ class CoinDetailActivity : AppCompatActivity() {
             binding.txtPrice.text = ""
             binding.txtDirection.text = "Servis calismiyor, once Baslat'a bas"
             binding.txtDetail.text = ""
+            binding.txtChartSignal.text = ""
             return
         }
         val (score, detail) = monitor.computeScore(symbol)
@@ -70,20 +102,28 @@ class CoinDetailActivity : AppCompatActivity() {
         val longLiq = detail["long_liq"] ?: 0.0
         val topShortPct = detail["top_short_pct"]
         val fundingPct = detail["funding_pct"]
+        val rsi = detail["rsi"]
 
         binding.txtPrice.text = if (price != null) "$${"%,.4f".format(price)}" else "Fiyat bekleniyor..."
         binding.txtDirection.text = "$yon  (%${"%.0f".format(guven)} guven)"
+
         val glowColor = if (score > 0) Color.parseColor("#0ECB81") else Color.parseColor("#F6465D")
         binding.txtDirection.background = GradientDrawable().apply {
             cornerRadius = 24f
             setColor(glowColor)
         }
         binding.txtDirection.elevation = 16f
+
+        // grafigin kosesinde de ayni yon/guven kisa etiket olarak gorunsun
+        binding.txtChartSignal.text = "$yon %${"%.0f".format(guven)}"
+        binding.txtChartSignal.setTextColor(glowColor)
+
         binding.txtDetail.text = buildString {
             append("Son 5 dk short likidasyon: \$${"%,.0f".format(shortLiq)}\n")
             append("Son 5 dk long likidasyon: \$${"%,.0f".format(longLiq)}\n")
             if (topShortPct != null) append("Buyuk hesaplar: %${"%.0f".format(topShortPct)} short\n")
             if (fundingPct != null) append("Funding: %${"%.3f".format(fundingPct)}\n")
+            if (rsi != null) append("RSI: ${"%.0f".format(rsi)}\n")
         }
     }
 
@@ -123,5 +163,36 @@ class CoinDetailActivity : AppCompatActivity() {
         }
 
         binding.chart.invalidate()
+    }
+
+    /** Binance'in /fapi/v1/trades ucundan son anlik alim-satim islemlerini ceker. */
+    private suspend fun refreshTrades() {
+        val monitor = MonitorHolder.instance ?: return
+        val trades = withContext(Dispatchers.IO) { monitor.fetchRecentTrades(symbol, 30) }
+        if (trades.isEmpty()) return
+        tradeAdapter.clear()
+        tradeAdapter.addAll(trades.map { t ->
+            TradeRow(timeFmt.format(t.ts), t.price, t.qty, !t.isBuyerMaker)
+        })
+    }
+}
+
+data class TradeRow(val time: String, val price: Double, val qty: Double, val isBuy: Boolean)
+
+/** Alici/satici islemini yesil/kirmizi renkle gosteren hizli liste satiri. */
+class TradeRowAdapter(context: Context, private val rows: MutableList<TradeRow>) :
+    ArrayAdapter<TradeRow>(context, 0, rows) {
+
+    override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+        val view = convertView ?: LayoutInflater.from(context).inflate(R.layout.row_trade, parent, false)
+        val row = rows[position]
+        view.findViewById<TextView>(R.id.txtTradeTime).text = row.time
+        val priceView = view.findViewById<TextView>(R.id.txtTradePrice)
+        priceView.text = "%,.4f".format(row.price)
+        priceView.setTextColor(
+            if (row.isBuy) Color.parseColor("#0ECB81") else Color.parseColor("#F6465D")
+        )
+        view.findViewById<TextView>(R.id.txtTradeQty).text = "%,.3f".format(row.qty)
+        return view
     }
 }

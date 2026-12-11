@@ -28,7 +28,37 @@ class WhaleMonitorService : Service() {
 
     companion object {
         const val CHANNEL_ID = "whale_monitor_channel"
+        const val CHANNEL_ID_ALERT = "whale_monitor_alert_channel"
         const val NOTIF_ID_FOREGROUND = 1
+
+        // TTS coin isimlerini robotik harf harf okumak yerine insan gibi okusun diye
+        private val HUMAN_NAMES = mapOf(
+            "BTC" to "Bitcoin", "ETH" to "Ethereum", "BNB" to "Binance Coin", "SOL" to "Solana",
+            "XRP" to "Ripple", "ADA" to "Cardano", "DOGE" to "Dogecoin", "TRX" to "Tron",
+            "TON" to "Toncoin", "AVAX" to "Avalanche", "DOT" to "Polkadot", "LINK" to "Chainlink",
+            "MATIC" to "Polygon", "POL" to "Polygon", "LTC" to "Litecoin", "SHIB" to "Shiba Inu",
+            "UNI" to "Uniswap", "ATOM" to "Cosmos", "XLM" to "Stellar", "NEAR" to "Near Protocol",
+            "APT" to "Aptos", "ARB" to "Arbitrum", "OP" to "Optimism", "FIL" to "Filecoin",
+            "ICP" to "Internet Computer", "ETC" to "Ethereum Classic", "BCH" to "Bitcoin Cash",
+            "VET" to "Vechain", "ALGO" to "Algorand", "SAND" to "Sandbox", "MANA" to "Decentraland",
+            "AAVE" to "Aave", "SUI" to "Sui", "INJ" to "Injective", "RUNE" to "Thorchain",
+            "FTM" to "Fantom", "GALA" to "Gala", "AXS" to "Axie Infinity", "THETA" to "Theta",
+            "ZEC" to "Zcash", "PEPE" to "Pepe", "WIF" to "Dogwifhat", "SEI" to "Sei",
+            "TIA" to "Celestia", "RNDR" to "Render", "IMX" to "Immutable", "STX" to "Stacks",
+            "GRT" to "The Graph", "PYTH" to "Pyth Network", "WLD" to "Worldcoin", "ORDI" to "Ordi"
+        )
+
+        /** Metindeki "BTCUSDT" gibi coin kodlarini "Bitcoin" gibi insan gibi okunacak isme
+         * cevirir - sadece sesli okuma icin, ekrandaki/bildirimdeki yazi degismez. */
+        fun humanizeForSpeech(text: String): String {
+            var out = Regex("\\b1000([A-Z]{2,10})USDT\\b").replace(text) { m ->
+                HUMAN_NAMES[m.groupValues[1]] ?: m.groupValues[1]
+            }
+            out = Regex("\\b([A-Z]{2,10})USDT\\b").replace(out) { m ->
+                HUMAN_NAMES[m.groupValues[1]] ?: m.groupValues[1]
+            }
+            return out
+        }
     }
 
     override fun onCreate() {
@@ -41,8 +71,11 @@ class WhaleMonitorService : Service() {
         monitor = BinanceMonitor(
             onEvent = { text -> scope.launch { AlertBus.emit(text) } },
             onAlert = { text ->
-                scope.launch { AlertBus.emit(text) }
-                tts.speak(text, TextToSpeech.QUEUE_ADD, null, null)
+                scope.launch {
+                    AlertBus.emit(text)
+                    AlertBus.emitAlert(text)
+                }
+                tts.speak(humanizeForSpeech(text), TextToSpeech.QUEUE_ADD, null, null)
                 showAlertNotification(text)
             }
         )
@@ -50,7 +83,7 @@ class WhaleMonitorService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        createChannel()
+        createChannels()
         val notif = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("Whale Monitor calisiyor")
             .setContentText("Binance verisi izleniyor...")
@@ -68,22 +101,30 @@ class WhaleMonitorService : Service() {
         return START_STICKY
     }
 
+    /** Yuksek oncelikli kanal: uygulama kapaliyken bile ekranin ustune "pop up" (heads-up)
+     * olarak dusen bildirim gostermek icin - normal/dusuk oncelikli kanalda bu olmaz. */
     private fun showAlertNotification(text: String) {
-        val notif = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("Whale Monitor uyari")
+        val notif = NotificationCompat.Builder(this, CHANNEL_ID_ALERT)
+            .setContentTitle("ProjeBtcBot uyari")
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .build()
         val nm = getSystemService(NotificationManager::class.java)
         nm.notify((System.currentTimeMillis() % 100000).toInt(), notif)
     }
 
-    private fun createChannel() {
+    private fun createChannels() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(CHANNEL_ID, "Whale Monitor", NotificationManager.IMPORTANCE_LOW)
-            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+            val nm = getSystemService(NotificationManager::class.java)
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL_ID, "Whale Monitor (calisma durumu)", NotificationManager.IMPORTANCE_LOW)
+            )
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL_ID_ALERT, "Whale Monitor (uyarilar)", NotificationManager.IMPORTANCE_HIGH)
+            )
         }
     }
 

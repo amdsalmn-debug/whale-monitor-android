@@ -15,6 +15,7 @@ import android.view.ViewGroup
 import android.widget.ArrayAdapter
 import android.widget.TextView
 import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -79,6 +80,17 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             AlertBus.events.collect { text ->
                 binding.txtLog.append("$text\n")
+            }
+        }
+
+        // uygulama acikken guclu sinyal/ani hareket oldugunda anlik ekran popup'i
+        lifecycleScope.launch {
+            AlertBus.alerts.collect { text ->
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Ani Sinyal")
+                    .setMessage(text)
+                    .setPositiveButton("Tamam", null)
+                    .show()
             }
         }
 
