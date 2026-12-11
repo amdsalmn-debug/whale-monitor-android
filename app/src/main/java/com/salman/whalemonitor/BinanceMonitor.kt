@@ -36,7 +36,7 @@ class BinanceMonitor(private val onEvent: (String) -> Unit, private val onAlert:
     private val universeRefreshMs = 2 * 60 * 60 * 1000L
     private val alertCooldownMs = 15 * 60 * 1000L
     private val maxAlertsPerCycle = 3
-    private val scoreThreshold = 0.35
+    private val scoreThreshold = 0.50 // sadece >=%50 guvenli coinler sesli soylenir, liste bundan etkilenmez
     private val extremeFundingPct = 0.05
     private val wLiq = 0.40
     private val wCrowd = 0.35
