@@ -21,6 +21,10 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".CoinDetailActivity"
+            android:exported="false" />
+
         <service
             android:name=".WhaleMonitorService"
             android:foregroundServiceType="dataSync"

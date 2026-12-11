@@ -232,7 +232,8 @@ class BinanceMonitor(private val onEvent: (String) -> Unit, private val onAlert:
         val score = max(-1.0, min(1.0, wLiq * liqComponent + wCrowd * crowdComponent + wFunding * fundingComponent))
         return score to mapOf(
             "short_liq" to shortLiq, "long_liq" to longLiq,
-            "top_short_pct" to rd?.topShortPct, "funding_pct" to rd?.fundingPct
+            "top_short_pct" to rd?.topShortPct, "funding_pct" to rd?.fundingPct,
+            "mark_price" to rd?.markPrice
         )
     }
 

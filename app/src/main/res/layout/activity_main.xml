@@ -18,6 +18,14 @@
         android:text="Coinler (skora gore, dokununca detay)"
         android:textStyle="bold" />
 
+    <EditText
+        android:id="@+id/etSearch"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:hint="Coin ara (orn. BTC)"
+        android:inputType="textCapCharacters"
+        android:maxLines="1" />
+
     <ListView
         android:id="@+id/lvCoins"
         android:layout_width="match_parent"

@@ -5,9 +5,10 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.text.Editable
+import android.text.TextWatcher
 import android.widget.ArrayAdapter
 import android.widget.Toast
-import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -22,6 +23,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMainBinding
     private var running = false
     private var currentSymbols: List<String> = emptyList()
+    private var lastSnapshot: List<Triple<String, Double, Map<String, Double?>>> = emptyList()
+    private var searchQuery: String = ""
     private lateinit var coinAdapter: ArrayAdapter<String>
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -32,8 +35,17 @@ class MainActivity : AppCompatActivity() {
         coinAdapter = ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, mutableListOf())
         binding.lvCoins.adapter = coinAdapter
         binding.lvCoins.setOnItemClickListener { _, _, position, _ ->
-            currentSymbols.getOrNull(position)?.let { showDetail(it) }
+            currentSymbols.getOrNull(position)?.let { openDetail(it) }
         }
+
+        binding.etSearch.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                searchQuery = s?.toString()?.trim() ?: ""
+                applyFilter()
+            }
+        })
 
         binding.btnToggle.setOnClickListener {
             if (!running) startMonitor() else stopMonitor()
@@ -59,11 +71,22 @@ class MainActivity : AppCompatActivity() {
             coinAdapter.clear()
             coinAdapter.add("Once Baslat'a bas")
             currentSymbols = emptyList()
+            lastSnapshot = emptyList()
             return
         }
-        val snapshot = monitor.snapshotScores()
-        currentSymbols = snapshot.map { it.first }
-        val rows = snapshot.map { (symbol, score, _) ->
+        lastSnapshot = monitor.snapshotScores()
+        applyFilter()
+    }
+
+    private fun applyFilter() {
+        if (lastSnapshot.isEmpty()) return
+        val filtered = if (searchQuery.isEmpty()) {
+            lastSnapshot
+        } else {
+            lastSnapshot.filter { it.first.contains(searchQuery, ignoreCase = true) }
+        }
+        currentSymbols = filtered.map { it.first }
+        val rows = filtered.map { (symbol, score, _) ->
             val yon = if (score > 0) "AL" else "SAT"
             "$symbol   $yon  %${"%.0f".format(Math.abs(score) * 100)}"
         }
@@ -71,28 +94,8 @@ class MainActivity : AppCompatActivity() {
         coinAdapter.addAll(rows)
     }
 
-    private fun showDetail(symbol: String) {
-        val monitor = MonitorHolder.instance ?: return
-        val (score, detail) = monitor.computeScore(symbol)
-        val yon = if (score > 0) "OLASI AL" else "OLASI SAT"
-        val shortLiq = detail["short_liq"] ?: 0.0
-        val longLiq = detail["long_liq"] ?: 0.0
-        val topShortPct = detail["top_short_pct"]
-        val fundingPct = detail["funding_pct"]
-
-        val msg = buildString {
-            append("Yon: $yon (%${"%.0f".format(Math.abs(score) * 100)} guven)\n\n")
-            append("Son 5 dk short likidasyon: \$${"%,.0f".format(shortLiq)}\n")
-            append("Son 5 dk long likidasyon: \$${"%,.0f".format(longLiq)}\n")
-            if (topShortPct != null) append("Buyuk hesaplar: %${"%.0f".format(topShortPct)} short\n")
-            if (fundingPct != null) append("Funding: %${"%.3f".format(fundingPct)}\n")
-        }
-
-        AlertDialog.Builder(this)
-            .setTitle(symbol)
-            .setMessage(msg)
-            .setPositiveButton("Tamam", null)
-            .show()
+    private fun openDetail(symbol: String) {
+        startActivity(Intent(this, CoinDetailActivity::class.java).putExtra("symbol", symbol))
     }
 
     private fun startMonitor() {
