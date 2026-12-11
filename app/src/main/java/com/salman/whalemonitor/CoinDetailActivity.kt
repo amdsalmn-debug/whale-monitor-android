@@ -55,6 +55,14 @@ class CoinDetailActivity : AppCompatActivity() {
         // ekran kendiliginden kapanir (chatte coin sorulunca ac-goster-kapat akisi icin)
         val autoCloseSec = intent.getIntExtra("autoCloseSec", 0)
         if (autoCloseSec > 0) {
+            // disaridan (chat) sorulunca sadece gostermekle kalma, sesli de anlat
+            lifecycleScope.launch {
+                delay(2000) // servis yeni baslatildiysa veriye birkac saniye zaman tani
+                MonitorHolder.instance?.let { monitor ->
+                    val (score, detail) = monitor.computeScore(symbol)
+                    WhaleMonitorService.speak(monitor.buildAlertText(symbol, score, detail))
+                }
+            }
             lifecycleScope.launch {
                 delay(autoCloseSec * 1000L)
                 finish()

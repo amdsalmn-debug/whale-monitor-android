@@ -443,7 +443,9 @@ class BinanceMonitor(private val onEvent: (String) -> Unit, private val onAlert:
 
     private fun canAlert(key: String) = (System.currentTimeMillis() - (lastAlertTime[key] ?: 0L)) > alertCooldownMs
 
-    private fun buildAlertText(symbol: String, score: Double, detail: Map<String, Double?>): String {
+    /** Bir coinin durumunu cumle haline getirir - hem otomatik uyarilarda hem de
+     * disaridan (TikTok chat) sorulup ekran acildiginda sesli anlatim icin kullanilir. */
+    fun buildAlertText(symbol: String, score: Double, detail: Map<String, Double?>): String {
         val yon = if (score > 0) "OLASI AL" else "OLASI SAT"
         val guven = Math.abs(score) * 100
         val sb = StringBuilder("$symbol: $yon ( %${"%.0f".format(guven)} guven ).")

@@ -31,6 +31,14 @@ class WhaleMonitorService : Service() {
         const val CHANNEL_ID_ALERT = "whale_monitor_alert_channel"
         const val NOTIF_ID_FOREGROUND = 1
 
+        // TikTok yayininda chatten coin sorulup ekran disaridan acildiginda
+        // o coini sesli anlatabilmek icin servisin TTS'ine disaridan erisim.
+        @Volatile private var ttsInstance: TextToSpeech? = null
+
+        fun speak(text: String) {
+            ttsInstance?.speak(humanizeForSpeech(text), TextToSpeech.QUEUE_ADD, null, null)
+        }
+
         // TTS coin isimlerini robotik harf harf okumak yerine insan gibi okusun diye
         private val HUMAN_NAMES = mapOf(
             "BTC" to "Bitcoin", "ETH" to "Ethereum", "BNB" to "Binance Coin", "SOL" to "Solana",
@@ -68,6 +76,7 @@ class WhaleMonitorService : Service() {
                 tts.language = Locale("tr", "TR")
             }
         }
+        ttsInstance = tts
         monitor = BinanceMonitor(
             onEvent = { text -> scope.launch { AlertBus.emit(text) } },
             onAlert = { text ->
@@ -130,6 +139,7 @@ class WhaleMonitorService : Service() {
 
     override fun onDestroy() {
         MonitorHolder.instance = null
+        ttsInstance = null
         monitor.stop()
         tts.stop()
         tts.shutdown()
