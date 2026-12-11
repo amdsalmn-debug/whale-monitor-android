@@ -32,12 +32,31 @@ import java.util.Locale
 /** Binance'daki coin ekrani gibi: Binance'in kendi mum (candlestick) verisiyle gercek fiyat
  * grafigi, grafik ustunde zaman dilimi + olasi al/sat etiketi, altinda balina/likidasyon
  * detaylari, RSI yorumu ve anlik alim-satim (trade tape) listesi - hepsi canli guncellenir. */
+/** Binance'daki zaman dilimi sekmeleri (1dk/5dk/15dk/30dk/1s/4s/1g/1h/1ay). Binance'de "10dk"
+ * diye bir mum yok, en yakini 15dk oldugu icin onu kullandik. */
+data class ChartInterval(val label: String, val binanceInterval: String, val limit: Int)
+
 class CoinDetailActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityCoinDetailBinding
     private lateinit var symbol: String
     private lateinit var tradeAdapter: TradeRowAdapter
     private val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
+
+    private val intervals = listOf(
+        ChartInterval("1dk", "1m", 100),
+        ChartInterval("5dk", "5m", 100),
+        ChartInterval("15dk", "15m", 100),
+        ChartInterval("30dk", "30m", 100),
+        ChartInterval("1s", "1h", 100),
+        ChartInterval("4s", "4h", 100),
+        ChartInterval("1g", "1d", 90),
+        ChartInterval("1h", "1w", 52),
+        ChartInterval("1ay", "1M", 24)
+    )
+    private var selectedInterval = intervals[0]
+    private val intervalTabViews = mutableListOf<TextView>()
+    private var lastPrice: Double? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -46,7 +65,6 @@ class CoinDetailActivity : AppCompatActivity() {
 
         symbol = intent.getStringExtra("symbol") ?: run { finish(); return }
         binding.txtSymbol.text = symbol
-        binding.txtChartTimeframe.text = "1 dakikalik mumlar (son 100 dk)"
 
         // TikTok yayini sirasinda Termux'tan "am start" ile disaridan acildiginda
         // servis henuz baslamamis olabilir - burada otomatik baslatiyoruz.
@@ -73,6 +91,7 @@ class CoinDetailActivity : AppCompatActivity() {
         }
 
         setupChartStyle()
+        setupIntervalTabs()
 
         tradeAdapter = TradeRowAdapter(this, mutableListOf())
         binding.lvTrades.adapter = tradeAdapter
@@ -134,6 +153,39 @@ class CoinDetailActivity : AppCompatActivity() {
         })
     }
 
+    /** Binance'daki gibi ustte 1dk/5dk/15dk/30dk/1s/4s/1g/1h/1ay sekmeleri; birine basinca
+     * secili sekme sarariyla vurgulanir ve grafik o zaman dilimiyle yeniden cizilir. */
+    private fun setupIntervalTabs() {
+        intervalTabViews.clear()
+        binding.intervalTabs.removeAllViews()
+        intervals.forEach { interval ->
+            val tab = TextView(this).apply {
+                text = interval.label
+                textSize = 13f
+                setPadding(28, 14, 28, 14)
+                setOnClickListener {
+                    selectedInterval = interval
+                    highlightSelectedTab()
+                    lifecycleScope.launch { refreshCandles() }
+                }
+            }
+            intervalTabViews.add(tab)
+            binding.intervalTabs.addView(tab)
+        }
+        highlightSelectedTab()
+    }
+
+    private fun highlightSelectedTab() {
+        intervalTabViews.forEachIndexed { i, tab ->
+            val selected = intervals[i] == selectedInterval
+            tab.setTextColor(
+                if (selected) Color.parseColor("#F0B90B") else Color.parseColor("#848E9C")
+            )
+            tab.setTypeface(null, if (selected) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
+        }
+        binding.txtChartTimeframe.text = "${selectedInterval.label} mumlar (son ${selectedInterval.limit})"
+    }
+
     /** Binance'daki RSI panelinin ayni sekilde: 0-100 araliginda osilator cizgisi,
      * 70 asiri alim / 30 asiri satim kesikli referans cizgileriyle. */
     private fun refreshRsiChart() {
@@ -170,7 +222,22 @@ class CoinDetailActivity : AppCompatActivity() {
         val fundingPct = detail["funding_pct"]
         val rsi = detail["rsi"]
 
-        binding.txtPrice.text = if (price != null) "$${"%,.4f".format(price)}" else "Fiyat bekleniyor..."
+        if (price != null) {
+            binding.txtPrice.text = "$${"%,.4f".format(price)}"
+            val prev = lastPrice
+            if (prev != null && price != prev) {
+                // Binance'daki gibi: fiyat yukari kirmizidan yesile, asagi tersine yanip soner
+                binding.txtPrice.setTextColor(
+                    if (price > prev) Color.parseColor("#0ECB81") else Color.parseColor("#F6465D")
+                )
+                binding.txtPrice.postDelayed({
+                    binding.txtPrice.setTextColor(Color.parseColor("#F0B90B"))
+                }, 700)
+            }
+            lastPrice = price
+        } else {
+            binding.txtPrice.text = "Fiyat bekleniyor..."
+        }
         binding.txtDirection.text = "$yon  (%${"%.0f".format(guven)} guven)"
 
         val glowColor = if (score > 0) Color.parseColor("#0ECB81") else Color.parseColor("#F6465D")
@@ -197,7 +264,10 @@ class CoinDetailActivity : AppCompatActivity() {
      * uzerine son 5 dk'daki balina likidasyonlarini gerceklestigi fiyatta yatay cizgi yapar. */
     private suspend fun refreshCandles() {
         val monitor = MonitorHolder.instance ?: return
-        val klines = withContext(Dispatchers.IO) { monitor.fetchKlines(symbol, "1m", 100) }
+        val interval = selectedInterval
+        val klines = withContext(Dispatchers.IO) {
+            monitor.fetchKlines(symbol, interval.binanceInterval, interval.limit)
+        }
         if (klines.isEmpty()) return
 
         val entries = klines.mapIndexed { i, k ->
