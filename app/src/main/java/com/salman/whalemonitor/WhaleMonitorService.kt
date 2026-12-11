@@ -46,6 +46,7 @@ class WhaleMonitorService : Service() {
                 showAlertNotification(text)
             }
         )
+        MonitorHolder.instance = monitor
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -87,6 +88,7 @@ class WhaleMonitorService : Service() {
     }
 
     override fun onDestroy() {
+        MonitorHolder.instance = null
         monitor.stop()
         tts.stop()
         tts.shutdown()

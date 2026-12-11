@@ -41,9 +41,11 @@ class BinanceMonitor(private val onEvent: (String) -> Unit, private val onAlert:
     @Volatile var symbolUniverse: List<String> = listOf("BTCUSDT")
         private set
 
-    private val liqEvents = mutableMapOf<String, ArrayDeque<LiqEvent>>()
-    private val ratioData = mutableMapOf<String, RatioData>()
-    private val lastAlertTime = mutableMapOf<String, Long>()
+    // ConcurrentHashMap: Activity ekrani bu veriye farkli bir thread'den (ana thread)
+    // okuyarak bakabilsin diye (coin listesi/detay ekrani), servis threadleri yazarken.
+    private val liqEvents = java.util.concurrent.ConcurrentHashMap<String, ArrayDeque<LiqEvent>>()
+    private val ratioData = java.util.concurrent.ConcurrentHashMap<String, RatioData>()
+    private val lastAlertTime = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     private val http = OkHttpClient.Builder()
         .readTimeout(0, TimeUnit.MILLISECONDS)
@@ -204,8 +206,16 @@ class BinanceMonitor(private val onEvent: (String) -> Unit, private val onAlert:
         }
     }
 
+    /** Tum coinlerin guncel skorunu dondurur, ekranda coin listesi icin kullanilir
+     * (en yuksek |skor| once). Coin'e dokununca ayni veriyle detay gosterilebilir. */
+    fun snapshotScores(): List<Triple<String, Double, Map<String, Double?>>> {
+        return symbolUniverse
+            .map { val (score, detail) = computeScore(it); Triple(it, score, detail) }
+            .sortedByDescending { Math.abs(it.second) }
+    }
+
     // ---- 3) olasiliksal skor: skor>0 OLASI AL, skor<0 OLASI SAT, |skor|=guven ----
-    private fun computeScore(symbol: String): Pair<Double, Map<String, Double?>> {
+    fun computeScore(symbol: String): Pair<Double, Map<String, Double?>> {
         val dq = liqEvents[symbol]
         var shortLiq = 0.0
         var longLiq = 0.0
