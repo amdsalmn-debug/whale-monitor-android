@@ -1,6 +1,7 @@
 package com.salman.whalemonitor
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -10,6 +11,7 @@ import android.view.ViewGroup
 import android.widget.ArrayAdapter
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.github.mikephil.charting.components.LimitLine
 import com.github.mikephil.charting.data.CandleData
@@ -42,6 +44,22 @@ class CoinDetailActivity : AppCompatActivity() {
         symbol = intent.getStringExtra("symbol") ?: run { finish(); return }
         binding.txtSymbol.text = symbol
         binding.txtChartTimeframe.text = "1 dakikalik mumlar (son 100 dk)"
+
+        // TikTok yayini sirasinda Termux'tan "am start" ile disaridan acildiginda
+        // servis henuz baslamamis olabilir - burada otomatik baslatiyoruz.
+        if (MonitorHolder.instance == null) {
+            ContextCompat.startForegroundService(this, Intent(this, WhaleMonitorService::class.java))
+        }
+
+        // disaridan "--ei autoCloseSec 25" gibi bir extra gelirse o kadar saniye sonra
+        // ekran kendiliginden kapanir (chatte coin sorulunca ac-goster-kapat akisi icin)
+        val autoCloseSec = intent.getIntExtra("autoCloseSec", 0)
+        if (autoCloseSec > 0) {
+            lifecycleScope.launch {
+                delay(autoCloseSec * 1000L)
+                finish()
+            }
+        }
 
         setupChartStyle()
 

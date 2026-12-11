@@ -23,7 +23,9 @@
 
         <activity
             android:name=".CoinDetailActivity"
-            android:exported="false" />
+            android:exported="true" />
+        <!-- exported=true: TikTok yayini sirasinda Termux'tan "am start" ile disaridan
+             acilabilsin diye (chatte coin sorulunca otomatik acilip kapanmasi icin) -->
 
         <service
             android:name=".WhaleMonitorService"
