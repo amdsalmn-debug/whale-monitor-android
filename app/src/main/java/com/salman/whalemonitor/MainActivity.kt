@@ -84,13 +84,21 @@ class MainActivity : AppCompatActivity() {
         }
 
         // uygulama acikken guclu sinyal/ani hareket oldugunda anlik ekran popup'i
+        // - ekrani kapatip bekletmesin diye 8sn sonra kendiliginden kapanir
+        // - "Coine Git" ile direkt o coinin detayina girilebilir
         lifecycleScope.launch {
             AlertBus.alerts.collect { text ->
-                AlertDialog.Builder(this@MainActivity)
+                val symbol = text.substringBefore(":").trim()
+                val dialog = AlertDialog.Builder(this@MainActivity)
                     .setTitle("Ani Sinyal")
                     .setMessage(text)
-                    .setPositiveButton("Tamam", null)
+                    .setPositiveButton("Coine Git") { _, _ -> openDetail(symbol) }
+                    .setNegativeButton("Kapat", null)
                     .show()
+                launch {
+                    delay(8000)
+                    if (dialog.isShowing) dialog.dismiss()
+                }
             }
         }
 

@@ -17,6 +17,9 @@ import com.github.mikephil.charting.components.LimitLine
 import com.github.mikephil.charting.data.CandleData
 import com.github.mikephil.charting.data.CandleDataSet
 import com.github.mikephil.charting.data.CandleEntry
+import com.github.mikephil.charting.data.Entry
+import com.github.mikephil.charting.data.LineData
+import com.github.mikephil.charting.data.LineDataSet
 import com.salman.whalemonitor.databinding.ActivityCoinDetailBinding
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -78,6 +81,7 @@ class CoinDetailActivity : AppCompatActivity() {
         lifecycleScope.launch {
             while (isActive) {
                 refreshInfo()
+                refreshRsiChart()
                 delay(2000)
             }
         }
@@ -109,6 +113,42 @@ class CoinDetailActivity : AppCompatActivity() {
         binding.chart.axisLeft.textColor = Color.parseColor("#848E9C")
         binding.chart.axisLeft.gridColor = Color.parseColor("#262B33")
         binding.chart.axisLeft.setDrawLimitLinesBehindData(true)
+
+        binding.chartRsi.description.isEnabled = false
+        binding.chartRsi.legend.isEnabled = false
+        binding.chartRsi.setBackgroundColor(Color.TRANSPARENT)
+        binding.chartRsi.axisRight.isEnabled = false
+        binding.chartRsi.xAxis.setDrawLabels(false)
+        binding.chartRsi.xAxis.setDrawGridLines(false)
+        binding.chartRsi.axisLeft.axisMinimum = 0f
+        binding.chartRsi.axisLeft.axisMaximum = 100f
+        binding.chartRsi.axisLeft.textColor = Color.parseColor("#848E9C")
+        binding.chartRsi.axisLeft.gridColor = Color.parseColor("#262B33")
+        binding.chartRsi.axisLeft.addLimitLine(LimitLine(70f, "asiri alim").apply {
+            lineColor = Color.parseColor("#F6465D"); lineWidth = 1f; textSize = 8f
+            enableDashedLine(8f, 4f, 0f)
+        })
+        binding.chartRsi.axisLeft.addLimitLine(LimitLine(30f, "asiri satim").apply {
+            lineColor = Color.parseColor("#0ECB81"); lineWidth = 1f; textSize = 8f
+            enableDashedLine(8f, 4f, 0f)
+        })
+    }
+
+    /** Binance'daki RSI panelinin ayni sekilde: 0-100 araliginda osilator cizgisi,
+     * 70 asiri alim / 30 asiri satim kesikli referans cizgileriyle. */
+    private fun refreshRsiChart() {
+        val monitor = MonitorHolder.instance ?: return
+        val series = monitor.rsiSeries(symbol)
+        if (series.isEmpty()) return
+        val entries = series.mapIndexed { i, v -> Entry(i.toFloat(), v.toFloat()) }
+        val dataSet = LineDataSet(entries, "RSI").apply {
+            color = Color.parseColor("#F0B90B")
+            setDrawCircles(false)
+            setDrawValues(false)
+            lineWidth = 1.8f
+        }
+        binding.chartRsi.data = LineData(dataSet)
+        binding.chartRsi.invalidate()
     }
 
     private fun refreshInfo() {

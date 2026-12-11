@@ -39,9 +39,10 @@ class BinanceMonitor(private val onEvent: (String) -> Unit, private val onAlert:
     private val maxAlertsPerCycle = 3
     private val scoreThreshold = 0.50 // sadece >=%50 guvenli coinler sesli soylenir, liste bundan etkilenmez
     private val extremeFundingPct = 0.05
-    private val wLiq = 0.40
-    private val wCrowd = 0.35
-    private val wFunding = 0.25
+    private val wLiq = 0.32
+    private val wCrowd = 0.28
+    private val wFunding = 0.20
+    private val wRsi = 0.20
     // yeni likidasyonlar eskiyene gore daha agir basar (90sn'de agirlik yariya iner)
     private val liqHalfLifeMs = 90_000.0
     // ani yukselis/dusus dedektoru: son 60sn'de +-%1.5 fiyat hareketi = ani hareket
@@ -51,7 +52,8 @@ class BinanceMonitor(private val onEvent: (String) -> Unit, private val onAlert:
     private val maxMoveAlertsPerCycle = 3
     private val priceHistoryWindowMs = 20 * 60 * 1000L
     private val rsiSampleIntervalMs = 60_000L
-    private val rsiMaxSamples = 15
+    private val rsiMaxSamples = 60 // 60 dakikalik fiyat ornegi - RSI panelinde gercek bir osilator cizgisi icin
+    private val rsiPeriod = 14
 
     @Volatile var symbolUniverse: List<String> = listOf("BTCUSDT")
         private set
@@ -240,25 +242,29 @@ class BinanceMonitor(private val onEvent: (String) -> Unit, private val onAlert:
         }
     }
 
-    /** Basit RSI(14) yaklasimi: dakikada bir alinan fiyat orneklerinden hesaplanir.
-     * >=70 asiri alim (olasi duzeltme), <=30 asiri satim (olasi tepki yukselisi). */
-    fun computeRsi(symbol: String): Double? {
-        val dq = rsiSamples[symbol] ?: return null
+    /** RSI(14) osilator serisi: dakikada bir alinan fiyat orneklerinden kayan pencereyle
+     * hesaplanir, grafik panelinde cizgi olarak gosterilir (Binance'daki RSI gibi). */
+    fun rsiSeries(symbol: String, period: Int = rsiPeriod): List<Double> {
+        val dq = rsiSamples[symbol] ?: return emptyList()
         val samples = synchronized(dq) { dq.toList() }
-        if (samples.size < 2) return null
-        var gain = 0.0
-        var loss = 0.0
-        for (i in 1 until samples.size) {
-            val diff = samples[i] - samples[i - 1]
-            if (diff > 0) gain += diff else loss += -diff
+        if (samples.size <= period) return emptyList()
+        val result = mutableListOf<Double>()
+        for (end in period until samples.size) {
+            var gain = 0.0
+            var loss = 0.0
+            for (i in (end - period + 1)..end) {
+                val diff = samples[i] - samples[i - 1]
+                if (diff > 0) gain += diff else loss += -diff
+            }
+            val avgGain = gain / period
+            val avgLoss = loss / period
+            result.add(if (avgLoss == 0.0) 100.0 else 100.0 - 100.0 / (1.0 + avgGain / avgLoss))
         }
-        val periods = samples.size - 1
-        val avgGain = gain / periods
-        val avgLoss = loss / periods
-        if (avgLoss == 0.0) return 100.0
-        val rs = avgGain / avgLoss
-        return 100.0 - 100.0 / (1.0 + rs)
+        return result
     }
+
+    /** >=70 asiri alim (olasi duzeltme), <=30 asiri satim (olasi tepki yukselisi). */
+    fun computeRsi(symbol: String): Double? = rsiSeries(symbol).lastOrNull()
 
     private fun rsiYorum(rsi: Double): String = when {
         rsi >= 70 -> "RSI ${"%.0f".format(rsi)}, asiri alim - olasi duzeltme"
@@ -430,8 +436,10 @@ class BinanceMonitor(private val onEvent: (String) -> Unit, private val onAlert:
         val rd = ratioData[symbol]
         val crowdComponent = rd?.topShortPct?.let { (it - 50.0) / 50.0 } ?: 0.0
         val fundingComponent = rd?.fundingPct?.let { max(-1.0, min(1.0, -it / extremeFundingPct)) } ?: 0.0
+        // RSI>70 asiri alim -> satis egilimi (negatif), RSI<30 asiri satim -> alis egilimi (pozitif)
+        val rsiComponent = computeRsi(symbol)?.let { (50.0 - it) / 50.0 } ?: 0.0
 
-        val raw = wLiq * liqComponent + wCrowd * crowdComponent + wFunding * fundingComponent
+        val raw = wLiq * liqComponent + wCrowd * crowdComponent + wFunding * fundingComponent + wRsi * rsiComponent
         // tanh: guclu/net sinyallerde yumusakca 1'e doygunlasir, zayif sinyallerde ham deger gibi davranir
         val score = tanh(raw * 1.8)
         return score to mapOf(
