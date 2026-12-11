@@ -5,24 +5,23 @@ import android.os.Bundle
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.github.mikephil.charting.components.LimitLine
-import com.github.mikephil.charting.data.Entry
-import com.github.mikephil.charting.data.LineData
-import com.github.mikephil.charting.data.LineDataSet
+import com.github.mikephil.charting.data.CandleData
+import com.github.mikephil.charting.data.CandleDataSet
+import com.github.mikephil.charting.data.CandleEntry
 import com.salman.whalemonitor.databinding.ActivityCoinDetailBinding
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
-/** Binance'daki coin ekrani gibi: tek coinin anlik fiyati + olasi al/sat sinyali,
- * altinda fiyat grafigi ve grafik uzerinde balina likidasyon noktalari,
- * her 2 saniyede guncellenir (dialog degil, canli ekran). */
+/** Binance'daki coin ekrani gibi: Binance'in kendi mum (candlestick) verisiyle
+ * gercek fiyat grafigi, uzerinde balina likidasyon seviyeleri (yesil=short, kirmizi=long),
+ * altinda olasi al/sat sinyali - her 2 saniyede guncellenir, dialog degil canli ekran. */
 class CoinDetailActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityCoinDetailBinding
     private lateinit var symbol: String
-
-    private val priceEntries = mutableListOf<Entry>()
-    private var tickIndex = 0f
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -37,15 +36,24 @@ class CoinDetailActivity : AppCompatActivity() {
         binding.chart.axisRight.isEnabled = false
         binding.chart.xAxis.setDrawLabels(false)
 
+        // hizli dongu: yon/guven/likidasyon metni (sadece bellek ici hesap, ag yok)
         lifecycleScope.launch {
             while (isActive) {
-                refresh()
+                refreshInfo()
                 delay(2000)
+            }
+        }
+
+        // yavas dongu: Binance'in kendi mum verisini ceker (ag cagrisi)
+        lifecycleScope.launch {
+            while (isActive) {
+                refreshCandles()
+                delay(5000)
             }
         }
     }
 
-    private fun refresh() {
+    private fun refreshInfo() {
         val monitor = MonitorHolder.instance
         if (monitor == null) {
             binding.txtPrice.text = ""
@@ -70,25 +78,29 @@ class CoinDetailActivity : AppCompatActivity() {
             if (topShortPct != null) append("Buyuk hesaplar: %${"%.0f".format(topShortPct)} short\n")
             if (fundingPct != null) append("Funding: %${"%.3f".format(fundingPct)}\n")
         }
-
-        if (price != null) updateChart(price, monitor)
     }
 
-    /** Fiyat cizgisini bir tik ileri tasir; son 5 dk'daki tum balina likidasyonlarini
-     * gerceklestigi fiyat seviyesinde yatay cizgi olarak isaretler
-     * (yesil=short likidasyon, kirmizi=long likidasyon) - "nerede yigilma var" gorunur. */
-    private fun updateChart(price: Double, monitor: BinanceMonitor) {
-        priceEntries.add(Entry(tickIndex, price.toFloat()))
-        if (priceEntries.size > 90) priceEntries.removeAt(0) // yaklasik son 3 dk
-        tickIndex += 1f
+    /** Binance'in /fapi/v1/klines ucundan son 100 mumu ceker, grafige mum olarak cizer,
+     * uzerine son 5 dk'daki balina likidasyonlarini gerceklestigi fiyatta yatay cizgi yapar. */
+    private suspend fun refreshCandles() {
+        val monitor = MonitorHolder.instance ?: return
+        val klines = withContext(Dispatchers.IO) { monitor.fetchKlines(symbol, "1m", 100) }
+        if (klines.isEmpty()) return
 
-        val dataSet = LineDataSet(priceEntries, symbol).apply {
-            color = Color.parseColor("#2962FF")
-            setDrawCircles(false)
-            setDrawValues(false)
-            lineWidth = 2f
+        val entries = klines.mapIndexed { i, k ->
+            CandleEntry(i.toFloat(), k.high.toFloat(), k.low.toFloat(), k.open.toFloat(), k.close.toFloat())
         }
-        binding.chart.data = LineData(dataSet)
+        val dataSet = CandleDataSet(entries, symbol).apply {
+            shadowColor = Color.GRAY
+            shadowWidth = 1f
+            decreasingColor = Color.parseColor("#D50000")
+            decreasingPaintStyle = android.graphics.Paint.Style.FILL
+            increasingColor = Color.parseColor("#00C853")
+            increasingPaintStyle = android.graphics.Paint.Style.FILL
+            neutralColor = Color.GRAY
+            setDrawValues(false)
+        }
+        binding.chart.data = CandleData(dataSet)
 
         binding.chart.axisLeft.removeAllLimitLines()
         val events = monitor.liqHistory(symbol).sortedByDescending { it.valueUsd }.take(15)

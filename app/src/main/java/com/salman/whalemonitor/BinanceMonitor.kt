@@ -22,6 +22,7 @@ import kotlin.math.tanh
  * turetilen istatistiksel bir egilimdir, kesin pozisyon/fiyat verisi degildir.
  */
 data class LiqEvent(val ts: Long, val side: String, val price: Double, val valueUsd: Double)
+data class Kline(val openTime: Long, val open: Double, val high: Double, val low: Double, val close: Double)
 data class RatioData(var topShortPct: Double? = null, var topLongPct: Double? = null,
                       var fundingPct: Double? = null, var markPrice: Double? = null)
 
@@ -196,6 +197,31 @@ class BinanceMonitor(private val onEvent: (String) -> Unit, private val onAlert:
             rd
         } catch (e: Exception) {
             null
+        }
+    }
+
+    /** Binance'in kendi mum (candlestick) verisi - grafik ekraninda Binance'daki gibi
+     * gercek OHLC mumlari gostermek icin. Ag cagrisi yapar, arka plan thread'inden cagir. */
+    fun fetchKlines(symbol: String, interval: String = "1m", limit: Int = 100): List<Kline> {
+        return try {
+            val body = http.newCall(
+                Request.Builder()
+                    .url("https://fapi.binance.com/fapi/v1/klines?symbol=$symbol&interval=$interval&limit=$limit")
+                    .build()
+            ).execute().use { it.body?.string() } ?: return emptyList()
+            val arr = JSONArray(body)
+            (0 until arr.length()).map { i ->
+                val k = arr.getJSONArray(i)
+                Kline(
+                    openTime = k.getLong(0),
+                    open = k.getString(1).toDouble(),
+                    high = k.getString(2).toDouble(),
+                    low = k.getString(3).toDouble(),
+                    close = k.getString(4).toDouble()
+                )
+            }
+        } catch (e: Exception) {
+            emptyList()
         }
     }
 
