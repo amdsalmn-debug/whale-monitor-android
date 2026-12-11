@@ -1,13 +1,19 @@
 package com.salman.whalemonitor
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
 import android.widget.ArrayAdapter
+import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
@@ -18,6 +24,25 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
+data class CoinRow(val symbol: String, val yon: String, val confidencePct: Int)
+
+/** Binance'in yesil/kirmizi renklerini kullanan hizli liste satiri (dialog yok, direkt renk). */
+class CoinRowAdapter(context: Context, private val rows: MutableList<CoinRow>) :
+    ArrayAdapter<CoinRow>(context, 0, rows) {
+
+    override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+        val view = convertView ?: LayoutInflater.from(context).inflate(R.layout.row_coin, parent, false)
+        val row = rows[position]
+        view.findViewById<TextView>(R.id.txtRowSymbol).text = row.symbol
+        val signalView = view.findViewById<TextView>(R.id.txtRowSignal)
+        signalView.text = "${row.yon}  %${row.confidencePct}"
+        signalView.setTextColor(
+            if (row.yon == "AL") Color.parseColor("#0ECB81") else Color.parseColor("#F6465D")
+        )
+        return view
+    }
+}
+
 class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
@@ -25,14 +50,14 @@ class MainActivity : AppCompatActivity() {
     private var currentSymbols: List<String> = emptyList()
     private var lastSnapshot: List<Triple<String, Double, Map<String, Double?>>> = emptyList()
     private var searchQuery: String = ""
-    private lateinit var coinAdapter: ArrayAdapter<String>
+    private lateinit var coinAdapter: CoinRowAdapter
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
-        coinAdapter = ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, mutableListOf())
+        coinAdapter = CoinRowAdapter(this, mutableListOf())
         binding.lvCoins.adapter = coinAdapter
         binding.lvCoins.setOnItemClickListener { _, _, position, _ ->
             currentSymbols.getOrNull(position)?.let { openDetail(it) }
@@ -60,7 +85,7 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             while (isActive) {
                 refreshCoinList()
-                delay(5000)
+                delay(2000) // hizli guncelleme
             }
         }
     }
@@ -69,7 +94,6 @@ class MainActivity : AppCompatActivity() {
         val monitor = MonitorHolder.instance
         if (monitor == null) {
             coinAdapter.clear()
-            coinAdapter.add("Once Baslat'a bas")
             currentSymbols = emptyList()
             lastSnapshot = emptyList()
             return
@@ -88,7 +112,7 @@ class MainActivity : AppCompatActivity() {
         currentSymbols = filtered.map { it.first }
         val rows = filtered.map { (symbol, score, _) ->
             val yon = if (score > 0) "AL" else "SAT"
-            "$symbol   $yon  %${"%.0f".format(Math.abs(score) * 100)}"
+            CoinRow(symbol, yon, (Math.abs(score) * 100).toInt())
         }
         coinAdapter.clear()
         coinAdapter.addAll(rows)

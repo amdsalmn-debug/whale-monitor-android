@@ -3,19 +3,24 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
+    android:background="@color/binance_bg"
     android:padding="16dp">
 
     <Button
         android:id="@+id/btnToggle"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="Baslat" />
+        android:text="Baslat"
+        android:textColor="@color/binance_bg"
+        android:textStyle="bold"
+        android:backgroundTint="@color/binance_yellow" />
 
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="12dp"
         android:text="Coinler (skora gore, dokununca detay)"
+        android:textColor="@color/binance_text_primary"
         android:textStyle="bold" />
 
     <EditText
@@ -23,6 +28,9 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:hint="Coin ara (orn. BTC)"
+        android:textColorHint="@color/binance_text_secondary"
+        android:textColor="@color/binance_text_primary"
+        android:backgroundTint="@color/binance_yellow"
         android:inputType="textCapCharacters"
         android:maxLines="1" />
 
@@ -30,13 +38,16 @@
         android:id="@+id/lvCoins"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="1" />
+        android:layout_weight="1"
+        android:divider="@color/binance_bg"
+        android:dividerHeight="2dp" />
 
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="8dp"
         android:text="Uyari gecmisi"
+        android:textColor="@color/binance_text_primary"
         android:textStyle="bold" />
 
     <ScrollView
@@ -49,6 +60,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:textSize="12sp"
+            android:textColor="@color/binance_text_secondary"
             android:fontFamily="monospace" />
     </ScrollView>
 

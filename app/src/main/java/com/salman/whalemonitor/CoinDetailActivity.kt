@@ -1,6 +1,7 @@
 package com.salman.whalemonitor
 
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
@@ -72,6 +73,12 @@ class CoinDetailActivity : AppCompatActivity() {
 
         binding.txtPrice.text = if (price != null) "$${"%,.4f".format(price)}" else "Fiyat bekleniyor..."
         binding.txtDirection.text = "$yon  (%${"%.0f".format(guven)} guven)"
+        val glowColor = if (score > 0) Color.parseColor("#0ECB81") else Color.parseColor("#F6465D")
+        binding.txtDirection.background = GradientDrawable().apply {
+            cornerRadius = 24f
+            setColor(glowColor)
+        }
+        binding.txtDirection.elevation = 16f
         binding.txtDetail.text = buildString {
             append("Son 5 dk short likidasyon: \$${"%,.0f".format(shortLiq)}\n")
             append("Son 5 dk long likidasyon: \$${"%,.0f".format(longLiq)}\n")
@@ -93,9 +100,9 @@ class CoinDetailActivity : AppCompatActivity() {
         val dataSet = CandleDataSet(entries, symbol).apply {
             shadowColor = Color.GRAY
             shadowWidth = 1f
-            decreasingColor = Color.parseColor("#D50000")
+            decreasingColor = Color.parseColor("#F6465D")
             decreasingPaintStyle = android.graphics.Paint.Style.FILL
-            increasingColor = Color.parseColor("#00C853")
+            increasingColor = Color.parseColor("#0ECB81")
             increasingPaintStyle = android.graphics.Paint.Style.FILL
             neutralColor = Color.GRAY
             setDrawValues(false)
@@ -107,7 +114,7 @@ class CoinDetailActivity : AppCompatActivity() {
         for (e in events) {
             val label = if (e.side == "SHORT_LIQ") "SHORT $${"%,.0f".format(e.valueUsd)}"
                         else "LONG $${"%,.0f".format(e.valueUsd)}"
-            val color = if (e.side == "SHORT_LIQ") Color.parseColor("#00C853") else Color.parseColor("#D50000")
+            val color = if (e.side == "SHORT_LIQ") Color.parseColor("#0ECB81") else Color.parseColor("#F6465D")
             binding.chart.axisLeft.addLimitLine(LimitLine(e.price.toFloat(), label).apply {
                 lineColor = color
                 lineWidth = 1.5f

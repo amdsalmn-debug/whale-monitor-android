@@ -3,12 +3,14 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
+    android:background="@color/binance_bg"
     android:padding="16dp">
 
     <TextView
         android:id="@+id/txtSymbol"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:textColor="@color/binance_text_primary"
         android:textSize="24sp"
         android:textStyle="bold" />
 
@@ -17,14 +19,21 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="4dp"
-        android:textSize="20sp" />
+        android:textColor="@color/binance_yellow"
+        android:textSize="20sp"
+        android:textStyle="bold" />
 
     <TextView
         android:id="@+id/txtDirection"
-        android:layout_width="match_parent"
+        android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginTop="16dp"
-        android:textSize="22sp"
+        android:paddingStart="16dp"
+        android:paddingEnd="16dp"
+        android:paddingTop="8dp"
+        android:paddingBottom="8dp"
+        android:textColor="#FFFFFF"
+        android:textSize="20sp"
         android:textStyle="bold" />
 
     <com.github.mikephil.charting.charts.CandleStickChart
@@ -38,6 +47,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="16dp"
+        android:textColor="@color/binance_text_primary"
         android:textSize="15sp" />
 
 </LinearLayout>

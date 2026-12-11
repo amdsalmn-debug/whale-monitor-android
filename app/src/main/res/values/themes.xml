@@ -1,3 +1,12 @@
 <resources>
-    <style name="Theme.WhaleMonitor" parent="Theme.MaterialComponents.DayNight.NoActionBar" />
+    <!-- Binance temasi: siyah zemin + sari vurgu, her yerde sabit koyu tema -->
+    <style name="Theme.WhaleMonitor" parent="Theme.MaterialComponents.NoActionBar">
+        <item name="colorPrimary">@color/binance_yellow</item>
+        <item name="colorPrimaryDark">@color/binance_bg</item>
+        <item name="colorAccent">@color/binance_yellow</item>
+        <item name="android:windowBackground">@color/binance_bg</item>
+        <item name="android:textColorPrimary">@color/binance_text_primary</item>
+        <item name="android:textColorSecondary">@color/binance_text_secondary</item>
+        <item name="android:statusBarColor">@color/binance_bg</item>
+    </style>
 </resources>
