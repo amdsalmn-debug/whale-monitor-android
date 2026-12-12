@@ -25,7 +25,8 @@ data class LiqEvent(val ts: Long, val side: String, val price: Double, val value
 data class Kline(val openTime: Long, val open: Double, val high: Double, val low: Double, val close: Double)
 data class Trade(val ts: Long, val price: Double, val qty: Double, val isBuyerMaker: Boolean)
 data class RatioData(var topShortPct: Double? = null, var topLongPct: Double? = null,
-                      var fundingPct: Double? = null, var markPrice: Double? = null)
+                      var fundingPct: Double? = null, var markPrice: Double? = null,
+                      var oiChangePct: Double? = null, var takerBuySellRatio: Double? = null)
 
 class BinanceMonitor(private val onEvent: (String) -> Unit, private val onAlert: (String) -> Unit) {
 
@@ -39,10 +40,20 @@ class BinanceMonitor(private val onEvent: (String) -> Unit, private val onAlert:
     private val maxAlertsPerCycle = 3
     private val scoreThreshold = 0.50 // sadece >=%50 guvenli coinler sesli soylenir, liste bundan etkilenmez
     private val extremeFundingPct = 0.05
-    private val wLiq = 0.32
-    private val wCrowd = 0.28
-    private val wFunding = 0.20
-    private val wRsi = 0.20
+    // Futures icin profesyonel skor modeli - 6 bilesen, hepsi [-1,1] araliginda, agirlikli toplam 1.0:
+    //  liq/rsi: momentum+ortalama-donus karisik, crowd/funding: kalabaligin tersine (contrarian),
+    //  oi (acik pozisyon): trendin "gercek" mi "sahte" mi oldugunu suzer, taker: anlik agresif yon
+    private val wLiq = 0.22
+    private val wCrowd = 0.18
+    private val wFunding = 0.15
+    private val wRsi = 0.15
+    private val wOi = 0.18
+    private val wTaker = 0.12
+    // acik pozisyon (open interest) %3 degisim "anlamli" kabul edilir
+    private val oiWindowMs = 5 * 60 * 1000L
+    private val oiThreshold = 3.0
+    // taker al/sat orani 1.0'dan +-0.5 sapinca tam skora ulasir (1.5 = tam agresif alici)
+    private val takerExtreme = 0.5
     // yeni likidasyonlar eskiyene gore daha agir basar (90sn'de agirlik yariya iner)
     private val liqHalfLifeMs = 90_000.0
     // ani yukselis/dusus dedektoru: son 60sn'de +-%1.5 fiyat hareketi = ani hareket
@@ -272,6 +283,26 @@ class BinanceMonitor(private val onEvent: (String) -> Unit, private val onAlert:
         else -> "RSI ${"%.0f".format(rsi)}, notr"
     }
 
+    /** Acik pozisyon + fiyat matrisi - profesyonel vadeli islem analizinin temeli:
+     * OI artarken fiyat da ayni yonde -> trend gercek (yeni para giriyor).
+     * OI azalirken fiyat hareket ediyor -> pozisyon kapaniyor, hareket zayif/surdurulemez olabilir. */
+    private fun oiYorum(oiPct: Double, pricePct: Double?): String {
+        if (pricePct == null) return "Acik pozisyon %${"%.1f".format(oiPct)} degisti"
+        return when {
+            oiPct >= 0 && pricePct > 0 -> "Acik pozisyon artiyor, fiyat yukari - trend gercek (yeni alici giriyor)"
+            oiPct >= 0 && pricePct < 0 -> "Acik pozisyon artiyor, fiyat asagi - trend gercek (yeni satici giriyor)"
+            oiPct < 0 && pricePct > 0 -> "Acik pozisyon azaliyor, fiyat yukari - zayif yukselis (short kapaniyor)"
+            oiPct < 0 && pricePct < 0 -> "Acik pozisyon azaliyor, fiyat asagi - olasi kapitulasyon, tepki ihtimali"
+            else -> "Acik pozisyon %${"%.1f".format(oiPct)} degisti"
+        }
+    }
+
+    private fun takerYorum(ratio: Double): String = when {
+        ratio >= 1.2 -> "Agresif aliciler baskin (taker oran ${"%.2f".format(ratio)})"
+        ratio <= 0.83 -> "Agresif saticilar baskin (taker oran ${"%.2f".format(ratio)})"
+        else -> "Taker akisi dengeli (${"%.2f".format(ratio)})"
+    }
+
     private fun buildMoveAlertText(symbol: String, pct: Double, rsi: Double?): String {
         val yon = if (pct > 0) "ANI YUKSELIS" else "ANI DUSUS"
         val sb = StringBuilder("$symbol: $yon %${"%.1f".format(Math.abs(pct))} (60 saniyede).")
@@ -356,6 +387,42 @@ class BinanceMonitor(private val onEvent: (String) -> Unit, private val onAlert:
                 rd.fundingPct = d2.getString("lastFundingRate").toDouble() * 100
                 rd.markPrice = d2.getString("markPrice").toDoubleOrNull()
             }
+
+            // acik pozisyon (open interest) degisimi - trend "gercek para ile mi" destekleniyor
+            // yoksa sadece fiyat mi oynuyor, profesyonel vadeli islem analizinin temel sorusu
+            try {
+                val bodyOi = http.newCall(
+                    Request.Builder()
+                        .url("https://fapi.binance.com/futures/data/openInterestHist?symbol=$symbol&period=5m&limit=2")
+                        .build()
+                ).execute().use { it.body?.string() }
+                if (bodyOi != null) {
+                    val arrOi = JSONArray(bodyOi)
+                    if (arrOi.length() >= 2) {
+                        val oldest = arrOi.getJSONObject(0).getString("sumOpenInterest").toDoubleOrNull()
+                        val latest = arrOi.getJSONObject(arrOi.length() - 1).getString("sumOpenInterest").toDoubleOrNull()
+                        if (oldest != null && latest != null && oldest != 0.0) {
+                            rd.oiChangePct = (latest - oldest) / oldest * 100.0
+                        }
+                    }
+                }
+            } catch (_: Exception) { /* OI verisi yoksa diger bilesenlerle devam edilir */ }
+
+            // taker (agresif piyasa emri) al/sat orani - anlik yonun kim tarafindan itildigi
+            try {
+                val bodyTaker = http.newCall(
+                    Request.Builder()
+                        .url("https://fapi.binance.com/futures/data/takerlongshortratio?symbol=$symbol&period=5m&limit=1")
+                        .build()
+                ).execute().use { it.body?.string() }
+                if (bodyTaker != null) {
+                    val arrTaker = JSONArray(bodyTaker)
+                    if (arrTaker.length() > 0) {
+                        rd.takerBuySellRatio = arrTaker.getJSONObject(0).getString("buySellRatio").toDoubleOrNull()
+                    }
+                }
+            } catch (_: Exception) { /* taker verisi yoksa diger bilesenlerle devam edilir */ }
+
             rd
         } catch (e: Exception) {
             null
@@ -439,13 +506,27 @@ class BinanceMonitor(private val onEvent: (String) -> Unit, private val onAlert:
         // RSI>70 asiri alim -> satis egilimi (negatif), RSI<30 asiri satim -> alis egilimi (pozitif)
         val rsiComponent = computeRsi(symbol)?.let { (50.0 - it) / 50.0 } ?: 0.0
 
-        val raw = wLiq * liqComponent + wCrowd * crowdComponent + wFunding * fundingComponent + wRsi * rsiComponent
+        // acik pozisyon (OI) + fiyat matrisi: OI artarken fiyat yonunde -> trend gercek, tam agirlik;
+        // OI azalirken -> pozisyon kapaniyor, mevcut yonu zayiflatan yari agirlikli ters sinyal
+        val oiPricePct = priceChangePct(symbol, oiWindowMs)
+        val oiComponent = rd?.oiChangePct?.let { oiPct ->
+            val dir = oiPricePct?.let { if (it > 0) 1.0 else if (it < 0) -1.0 else 0.0 } ?: 0.0
+            if (oiPct >= 0) dir * min(1.0, oiPct / oiThreshold)
+            else -dir * min(1.0, -oiPct / oiThreshold) * 0.5
+        } ?: 0.0
+        // taker al/sat orani: anlik agresif piyasa emirlerinin yonu (momentum, kalabaligin tersine degil)
+        val takerComponent = rd?.takerBuySellRatio?.let { max(-1.0, min(1.0, (it - 1.0) / takerExtreme)) } ?: 0.0
+
+        val raw = wLiq * liqComponent + wCrowd * crowdComponent + wFunding * fundingComponent +
+            wRsi * rsiComponent + wOi * oiComponent + wTaker * takerComponent
         // tanh: guclu/net sinyallerde yumusakca 1'e doygunlasir, zayif sinyallerde ham deger gibi davranir
         val score = tanh(raw * 1.8)
         return score to mapOf(
             "short_liq" to shortLiq, "long_liq" to longLiq,
             "top_short_pct" to rd?.topShortPct, "funding_pct" to rd?.fundingPct,
-            "mark_price" to rd?.markPrice, "rsi" to computeRsi(symbol)
+            "mark_price" to rd?.markPrice, "rsi" to computeRsi(symbol),
+            "oi_change_pct" to rd?.oiChangePct, "oi_price_pct" to oiPricePct,
+            "taker_ratio" to rd?.takerBuySellRatio
         )
     }
 
@@ -464,6 +545,8 @@ class BinanceMonitor(private val onEvent: (String) -> Unit, private val onAlert:
         }
         detail["top_short_pct"]?.let { sb.append(" Buyuk hesaplarin %${"%.0f".format(it)}'i short.") }
         detail["funding_pct"]?.let { sb.append(" Funding %${"%.3f".format(it)}.") }
+        detail["oi_change_pct"]?.let { sb.append(" ${oiYorum(it, detail["oi_price_pct"])}.") }
+        detail["taker_ratio"]?.let { sb.append(" ${takerYorum(it)}.") }
         detail["rsi"]?.let { sb.append(" ${rsiYorum(it)}.") }
         return sb.toString()
     }

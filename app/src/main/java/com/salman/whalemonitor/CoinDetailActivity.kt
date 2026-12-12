@@ -221,6 +221,8 @@ class CoinDetailActivity : AppCompatActivity() {
         val topShortPct = detail["top_short_pct"]
         val fundingPct = detail["funding_pct"]
         val rsi = detail["rsi"]
+        val oiChangePct = detail["oi_change_pct"]
+        val takerRatio = detail["taker_ratio"]
 
         if (price != null) {
             binding.txtPrice.text = "$${"%,.4f".format(price)}"
@@ -256,6 +258,8 @@ class CoinDetailActivity : AppCompatActivity() {
             append("Son 5 dk long likidasyon: \$${"%,.0f".format(longLiq)}\n")
             if (topShortPct != null) append("Buyuk hesaplar: %${"%.0f".format(topShortPct)} short\n")
             if (fundingPct != null) append("Funding: %${"%.3f".format(fundingPct)}\n")
+            if (oiChangePct != null) append("Acik pozisyon (5dk): %${"%.1f".format(oiChangePct)}\n")
+            if (takerRatio != null) append("Taker al/sat orani: ${"%.2f".format(takerRatio)}\n")
             if (rsi != null) append("RSI: ${"%.0f".format(rsi)}\n")
         }
     }
